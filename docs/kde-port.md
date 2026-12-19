@@ -29,6 +29,7 @@ here is text-based and a deletion comes back on the next `--apply`.
 | Notification click targets (the `oal-exec` hint) | `notify-send --wait --action=` | The hint was read by the compositor shell, which is not here, so every "click to diagnose" notification was a dead popup. |
 | `oal-notification-wait` | freedesktop probe only | It required `oal-shell notifications ping` as well, which can never succeed, so it burned its full timeout on every call. |
 | Theme hooks | `docs/theme-hooks.md` | Ported or dropped one by one; `oal-theme-set-kde` was the piece that was missing entirely. |
+| The `etc/` tree | named file by file in `PKGBUILD` | It was copied whole into `/usr/share/agentarchy/etc`, which nothing reads. Each file is now installed where its consumer looks (drop-ins in the `/usr/lib` vendor directories, the rest in `/etc` under `backup=`), installed by the script that already owns it, or excluded with the reason beside it. `test/unit/pkgbuild.bats` fails on a file in none of the three. |
 
 ## Dropped, and not coming back
 
@@ -74,8 +75,9 @@ These are known-dead and still shipped. Each needs a call, not a patch:
 - **`migrations/`** -- `oal-migrate` and the `oal-migrate-notify` unit are wired up and
   enabled, and the directory they read does not exist and never has. Either the feature is
   real or it is not.
-- **The `etc/` tree** -- twenty of twenty-one subtrees are packaged and installed nowhere.
-  Two have live consequences: `systemd-oomd.service` is enabled on every install while the
-  `app.slice.d` drop-in that would make it do anything cannot ship (`PKGBUILD` globs only
-  `*.service` and `*.timer` from that directory), and `vm.swappiness=150` is tuned "for zram"
-  on a machine with no zram-generator. Phase 4 owns this.
+- **Swap on zram.** `etc/sysctl.d/99-oal-sysctl.conf` (`vm.swappiness=150`, `page-cluster=0`)
+  and `etc/tmpfiles.d/oal-zswap.conf` (zswap off) are tuned for swap on zram, and
+  `default/systemd/zram-generator.conf.d/90-oal.conf` is the config for a zram-generator no package
+  list installs. All three are inert together, and `PKGBUILD` excludes the first two rather than
+  apply zram tuning to disk swap. Either zram-generator joins the base list and all three ship, or
+  none of them does.

@@ -33,9 +33,9 @@ systemctl set-default graphical.target
 install -d -m 0755 /etc/sddm.conf.d
 
 # Point SDDM at Agentarchy's greeter. etc/sddm.conf.d/10-theme.conf is vendored and says exactly
-# this, but nothing installs the etc/ tree yet (Phase 4 decides that per subtree), so the greeter
-# theme has been named by a file no SDDM ever read. Written here because this script already owns
-# the display manager's configuration.
+# this; PKGBUILD lists it under _etc_elsewhere rather than installing it, because this script already
+# owns the display manager's configuration and has written this path on every machine it has run on,
+# so the package taking it over would be a file conflict on exactly those machines.
 cat > /etc/sddm.conf.d/10-theme.conf <<'CONF'
 [Theme]
 Current=oal

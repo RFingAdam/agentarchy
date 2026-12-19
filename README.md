@@ -279,7 +279,7 @@ independent project, not affiliated with or endorsed by Basecamp or DHH. See `NO
 | `bin/` | `oal-*` commands (vendored + native) |
 | `install/` | system/user install steps run by `oal-apply-system` / `oal-provision-user` |
 | `default/`, `config/` | system-wide and per-user defaults |
-| `etc/` | files installed under `/etc` (systemd, sddm, plymouth, sudoers.d, ...) |
+| `etc/` | system configuration; `PKGBUILD` installs each file by name or excludes it with the reason |
 | `agents/` | agent skills shipped with the distro |
 | `applications/` | `.desktop` launchers and their icons |
 | `themes/` | colour themes (`colors.toml` + assets) |
