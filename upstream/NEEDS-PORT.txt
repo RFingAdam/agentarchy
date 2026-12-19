@@ -52,7 +52,6 @@ bin/oal-toggle-notification-silencing
 bin/oal-update
 bin/oal-update-status
 bin/oal-upload-log
-bin/oal-version-channel
 config/ghostty/config
 config/herdr/config.toml
 config/oal/extensions/oal-menu.jsonc

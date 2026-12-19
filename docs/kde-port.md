@@ -1,6 +1,6 @@
 # The KDE port: what was kept, what was ported, what was dropped
 
-Agentarchy vendors 653 files from an upstream Hyprland distribution and runs KDE Plasma 6.
+Agentarchy vendors 648 files from an upstream Hyprland distribution and runs KDE Plasma 6.
 Most of what came across is desktop-agnostic and works. Some of it is compositor-bound and
 cannot. This file records the decision for each piece of that second group, so nobody has to
 work it out twice.
@@ -39,6 +39,7 @@ here is text-based and a deletion comes back on the next `--apply`.
 | `oal-hyprland-*` | Window, monitor and workspace controls for a compositor that is not here. KWin's equivalents live in System Settings and `kwriteconfig6`. |
 | `default/voxtype/**` | Dictation that could not be installed, offered by a first-run card. |
 | Branding assets | Upstream's marks and wallpapers. Ours are in `default/branding/` and generated. |
+| The channel cluster: `oal-channel-set`, `oal-channel-current`, `oal-version-channel`, `oal-refresh-pacman`, and the `pre-refresh-pacman` sample hook | They switch between upstream's stable, rc and edge package repositories by copying `default/pacman/*` over `/etc/pacman.conf`, and there is no Agentarchy package repository for them to switch between: `default/pacman/*` was already excluded for pointing at hosts that do not exist, so `oal-refresh-pacman` died at its first `cp`. The package is built from a checkout and updated by re-running the bootstrap. If a repository ever exists they come back with it (#47). `oal-update-available` still asks pacman about a package called `oal`; the answer is always no, which is right for a package built locally. |
 
 ## Still to decide
 
@@ -64,12 +65,6 @@ These are known-dead and still shipped. Each needs a call, not a patch:
 - **`xdg-terminal-exec`** in `applications/{Docker,Disk Usage}.desktop` and
   `bin/oal-tui-install:87` -- not in any package list. `bin/oal-run-in-terminal` already does
   this job. Recommend: swap the three call sites.
-- **The channel cluster** (`oal-channel-set`, `oal-channel-current`, `oal-version-channel`,
-  `oal-refresh-pacman`, and `oal-update-available`'s package-name check) -- these address a
-  package named `oal` that has never existed and copy `default/pacman/*` files that vendoring
-  deliberately excludes. Issue #47. Either Agentarchy gets real repositories or these five
-  commands go; today they are commands on `PATH` that fail at their first filesystem
-  operation.
 - **`oal-system-factory-reset`** -- hard-requires `/usr/bin/oal-provision-owner`, which is
   never shipped, so it cannot succeed on any machine built from this tree.
 - **`migrations/`** -- `oal-migrate` and the `oal-migrate-notify` unit are wired up and
