@@ -2,5 +2,39 @@
 
 # oal:summary=Toggle notification do-not-disturb mode
 
-state=$(oal-shell notifications toggleDnd 2>/dev/null || echo "")
-oal-shell -q oal.indicators refresh
+set -euo pipefail
+
+# Plasma's Do Not Disturb: the same switch as the one in the notifications applet. This used to ask
+# the Quickshell IPC to flip its own flag, and that shell is not vendored here, so it exited 127.
+#
+# The applet keeps the state as a time in plasmanotifyrc, [DoNotDisturb] Until, and stores "until
+# turned off" as a year from now; the notification server reloads that file when it is told the file
+# changed, which is what --notify does. The freedesktop Inhibit call would not do: an inhibition
+# lasts only as long as the D-Bus connection that asked for it, and this command exits.
+for c in kreadconfig6 kwriteconfig6; do
+  command -v "$c" >/dev/null || {
+    echo "oal-toggle-notification-silencing: $c is not installed; it comes with kconfig" >&2
+    exit 1
+  }
+done
+
+key=(--file plasmanotifyrc --group DoNotDisturb --key Until)
+
+# KConfig writes a date as year,month,day,hour,minute,second[,msec], local time.
+in_future() {
+  local y mo d h mi s rest at
+  IFS=, read -r y mo d h mi s rest <<<"$1"
+  h=${h:-0} mi=${mi:-0} s=${s:-0}
+  [[ $y =~ ^[0-9]{4}$ && "$mo,$d,$h,$mi,$s" =~ ^[0-9]+(,[0-9]+){4}$ ]] || return 1
+  at=$(date -d "$(printf '%04d-%02d-%02d %02d:%02d:%02d' "$y" "$((10#$mo))" "$((10#$d))" \
+    "$((10#$h))" "$((10#$mi))" "$((10#$s))")" +%s 2>/dev/null) || return 1
+  ((at > $(date +%s)))
+}
+
+if in_future "$(kreadconfig6 "${key[@]}")"; then
+  kwriteconfig6 --notify "${key[@]}" --delete
+  echo "Do not disturb is off"
+else
+  kwriteconfig6 --notify "${key[@]}" "$(date -d '+1 year' '+%Y,%-m,%-d,%-H,%-M,%-S')"
+  echo "Do not disturb is on"
+fi

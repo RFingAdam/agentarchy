@@ -8,8 +8,8 @@ set -euo pipefail
 SCRIPT_PATH="${BASH_SOURCE[0]}"
 
 # The browser launches us without Agentarchy's environment, so locate the repo from
-# our own path when OAL_PATH isn't already set. Export it — oal-shell (used
-# by oal-osd) needs it to find the running shell, and silently no-ops without it.
+# our own path when OAL_PATH isn't already set, and export it for the oal-* commands
+# this runs.
 export OAL_PATH="${OAL_PATH:-$(cd -- "$(dirname -- "$SCRIPT_PATH")/.." && pwd)}"
 
 # Make sure the Agentarchy bin and yt-dlp are reachable when launched by the browser.
@@ -25,14 +25,11 @@ valid_url() {
   [[ $1 =~ ^https?:// ]]
 }
 
-# Drive the Quickshell OSD — a single overlay that updates in place (like the
+# Drive the on-screen display -- a single overlay that updates in place (like the
 # volume/brightness bar), so download progress never stacks like notifications.
+# Plasma's OSD hides itself a moment after the last update, so there is nothing to close.
 osd_progress() {
-  oal-osd -i 󰇚 -p "$1" -d 8000 >/dev/null 2>&1 || true
-}
-
-osd_close() {
-  oal-shell -q osd close >/dev/null 2>&1 || true
+  oal-osd -i 󰇚 -m "Downloading" -p "$1" -d 8000 >/dev/null 2>&1 || true
 }
 
 download_url() {
@@ -78,8 +75,6 @@ download_url() {
     --paths "$DOWNLOAD_DIR" -o '%(title)s [%(id)s].%(ext)s' \
     --print $'after_move:OAL_FILE\t%(title)s\t%(filepath)s' \
     "$url" 2>&1)
-
-  osd_close
 
   # after_move only prints on a successful download+move, so a captured path == success.
   if [[ -n $filepath ]]; then

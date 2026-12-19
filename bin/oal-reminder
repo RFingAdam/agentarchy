@@ -34,12 +34,23 @@ active_reminder_timers() {
   done < <(systemctl --user list-timers --all --output=json "oal-reminder-*.timer" 2>/dev/null | jq -r '.[] | [.unit, .next] | @tsv')
 }
 
-refresh_indicator() {
-  oal-shell -q oal.indicators refresh >/dev/null 2>&1 || true
-}
-
+# Upstream drove a reminders panel and a bar indicator through the Quickshell IPC, which is not
+# vendored here, so -i exited 127 and every reminder tried to refresh an indicator that does not
+# exist. The reminders themselves were always systemd timers and notifications, and still are.
+# Setting one interactively is two questions in the menu's own input dialog instead of a panel.
 open_interactive() {
-  oal-shell shell summon oal.reminders "{}"
+  local minutes message
+  minutes=$(oal-menu-input "Remind me in how many minutes?") || exit 0
+  [[ -n $minutes ]] || exit 0
+  if [[ ! $minutes =~ ^[0-9]+$ ]] || ((minutes == 0)); then
+    oal-notification-send -g 󰢌 "No reminder set" "'$minutes' is not a number of minutes"
+    exit 1
+  fi
+  message=$(oal-menu-input "What for? (optional)") || message=""
+  if [[ -n $message ]]; then
+    exec "${BASH_SOURCE[0]}" "$minutes" "$message"
+  fi
+  exec "${BASH_SOURCE[0]}" "$minutes"
 }
 
 show_reminders() {
@@ -128,7 +139,6 @@ clear_reminders() {
   fi
 
   rm -f "$reminder_dir"/oal-reminder-*.message 2>/dev/null || true
-  refresh_indicator
   oal-notification-send -g 󰢌 "All reminders have been cleared"
 }
 
@@ -195,7 +205,6 @@ if [[ -n $custom_message ]]; then
 fi
 
 systemd-run --user --quiet --collect --on-active="${minutes}m" --unit="$unit" \
-  bash -c 'oal-notification-send -g 󰢌 "Reminder" "$1"; rm -f "$2"; oal-shell -q oal.indicators refresh >/dev/null 2>&1 || true' bash "$message" "$message_file"
+  bash -c 'oal-notification-send -g 󰢌 "Reminder" "$1"; rm -f "$2"' bash "$message" "$message_file"
 
-refresh_indicator
 oal-notification-send -g 󰢌 "$confirmation_title" "$confirmation"

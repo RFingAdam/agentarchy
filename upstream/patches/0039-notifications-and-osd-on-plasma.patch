@@ -1,0 +1,375 @@
+--- a/bin/oal-notification-send
++++ b/bin/oal-notification-send
+@@ -117,8 +117,26 @@
+ set -- "$headline"
+ [[ -n $description ]] && set -- "$@" "$description"
+ 
++# Every notification is recorded as "<id><TAB><headline>" in the runtime directory. That is what
++# lets oal-notification-dismiss close one by its summary: the freedesktop API closes by id, and only
++# the sender ever learns the id. Kept to the last hundred, since an id is useless once its popup is
++# gone, and skipped without a runtime directory rather than written somewhere shared.
++export OAL_NOTIFY_LEDGER="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/oal-notifications}"
++record_id() {
++  local id="$1" summary="${2//$'\n'/ }"
++  summary="${summary//$'\t'/ }"
++  [[ -n $OAL_NOTIFY_LEDGER && $id =~ ^[0-9]+$ ]] || return 0
++  (
++    flock 9
++    { tail -n 99 "$OAL_NOTIFY_LEDGER" 2>/dev/null || true; printf '%s\t%s\n' "$id" "$summary"; } \
++      >"$OAL_NOTIFY_LEDGER.tmp" && mv -f "$OAL_NOTIFY_LEDGER.tmp" "$OAL_NOTIFY_LEDGER"
++  ) 9>>"$OAL_NOTIFY_LEDGER.lock" || true
++}
++export -f record_id
++
+ if [[ -z $exec_command ]]; then
+-  notify-send "${args[@]}" "$@"
++  id=$(notify-send --print-id "${args[@]}" "$@")
++  record_id "$id" "$headline"
+   exit 0
+ fi
+ 
+@@ -134,14 +152,24 @@
+ #
+ # --action=default is the specification's name for "the body was clicked", so it draws no extra
+ # button; notify-send --wait prints the invoked key and exits when the popup is answered or expires.
++# With --print-id it prints the id first, which is recorded the moment it arrives (stdbuf, because a
++# pipe would otherwise hold it back until the popup is answered) so that the popup can be dismissed
++# while it is still waiting.
+ if command -v setsid >/dev/null; then
+   launch=(setsid --fork)
+ else
+   launch=()
+ fi
++linebuf=""
++command -v stdbuf >/dev/null && linebuf="stdbuf -oL"
+ 
+-OAL_NOTIFY_EXEC="$exec_command" "${launch[@]}" bash -c '
+-  key="$(notify-send --wait --action=default=Open "$@")" || exit 0
++OAL_NOTIFY_EXEC="$exec_command" OAL_NOTIFY_HEADLINE="$headline" OAL_NOTIFY_LINEBUF="$linebuf" \
++  "${launch[@]}" bash -c '
++  {
++    IFS= read -r id || exit 0
++    record_id "$id" "$OAL_NOTIFY_HEADLINE"
++    IFS= read -r key || exit 0
++  } < <($OAL_NOTIFY_LINEBUF notify-send --print-id --wait --action=default=Open "$@")
+   [[ $key == default ]] || exit 0
+   exec bash -c "$OAL_NOTIFY_EXEC"
+ #
+--- a/bin/oal-notification-dismiss
++++ b/bin/oal-notification-dismiss
+@@ -3,9 +3,45 @@
+ # oal:summary=Dismiss a notification by summary substring. Used by the first-run notifications to dismiss them after clicking for action.
+ # oal:args=<summary>
+ 
++set -euo pipefail
++
+ if (($# == 0)); then
+   echo "Usage: oal-notification-dismiss <summary>"
+   exit 1
+ fi
+ 
+-oal-shell -q notifications dismiss "$1"
++# The freedesktop notification API closes a popup by its id, not by its text, and only the sender
++# learns the id. oal-notification-send records each one beside its headline in the runtime
++# directory, and this closes every recorded popup whose headline contains the argument. It used to
++# ask the Quickshell IPC to do the matching, and that shell is not vendored here, so it exited 127.
++#
++# A popup nobody recorded (sent by something other than oal-notification-send) cannot be found
++# this way, and asking to dismiss something that is not there is not an error.
++ledger="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/oal-notifications}"
++[[ -n $ledger && -s $ledger ]] || exit 0
++
++qdbus=$(command -v qdbus6 || command -v qdbus) || {
++  echo "oal-notification-dismiss: qdbus6 is not installed; it comes with qt6-tools" >&2
++  exit 1
++}
++
++(
++  flock 9
++  keep=()
++  while IFS=$'\t' read -r id summary; do
++    [[ $id =~ ^[0-9]+$ ]] || continue
++    if [[ $summary == *"$1"* ]]; then
++      # Already gone (expired, or clicked) answers with an error, which is the outcome asked for.
++      "$qdbus" org.freedesktop.Notifications /org/freedesktop/Notifications \
++        org.freedesktop.Notifications.CloseNotification "$id" >/dev/null 2>&1 || true
++    else
++      keep+=("$id"$'\t'"$summary")
++    fi
++  done <"$ledger"
++  if ((${#keep[@]})); then
++    printf '%s\n' "${keep[@]}" >"$ledger.tmp"
++  else
++    : >"$ledger.tmp"
++  fi
++  mv -f "$ledger.tmp" "$ledger"
++) 9>>"$ledger.lock"
+--- a/bin/oal-notification-wait
++++ b/bin/oal-notification-wait
+@@ -17,8 +17,8 @@
+ }
+ 
+ # Owning org.freedesktop.Notifications is the whole question: it is what decides whether
+-# notify-send has anywhere to deliver. It used to also require `oal-shell notifications ping`, the
+-# compositor shell's own IPC -- and that shell is not vendored here, so the ping could never
++# notify-send has anywhere to deliver. It used to also require a ping over the compositor shell's
++# own IPC (Quickshell's) -- and that shell is not vendored here, so the ping could never
+ # succeed. The loop therefore ran its full length and gave up every single time, which cost every
+ # crash ten seconds of nothing before oal-crash-watch abandoned the notification it was about to
+ # send. The probe below was already right here, and its answer was being thrown away.
+--- a/bin/oal-notification-weather
++++ b/bin/oal-notification-weather
+@@ -1,5 +1,15 @@
+ #!/bin/bash
+ 
+-# oal:summary=Toggle the current weather panel
++# oal:summary=Show the current weather in a notification
+ 
+-oal-shell shell toggle oal.weather
++set -euo pipefail
++
++# Upstream toggled a weather panel in the Quickshell desktop, which is not vendored here, so this
++# exited 127. Plasma's own weather widget is the panel; what this command can still do on its own is
++# answer the question, with the same oal-weather-status line the post-boot sample hook sends.
++if weather=$(oal-weather-status 2>/dev/null) && [[ -n $weather ]]; then
++  oal-notification-send -g 󰖐 "Weather" "$weather"
++else
++  oal-notification-send -g 󰖐 "Weather unavailable" \
++    "Set a location with oal-weather-location --set <place>, and check the network."
++fi
+--- a/bin/oal-osd
++++ b/bin/oal-osd
+@@ -1,6 +1,6 @@
+ #!/bin/bash
+ 
+-# oal:summary=Show the Agentarchy Quickshell on-screen display
++# oal:summary=Show the Plasma on-screen display
+ # oal:args=[-i|--icon <icon>] [-m|--message <text>] [-p|--progress <0-100>] [-d|--duration <ms>]
+ # oal:examples=oal osd -i brightness -p 50 | oal osd -m "Hello"
+ 
+@@ -9,7 +9,6 @@
+ icon=""
+ message=""
+ progress=""
+-progress_text=""
+ max="100"
+ duration=""
+ 
+@@ -24,17 +23,63 @@
+   esac
+ done
+ 
+-if [[ -n $progress ]]; then
+-  progress_text="${progress}%"
++# Plasma's own OSD, the one its volume and brightness keys draw, over org.kde.osdService. It used to
++# send a JSON payload to the Quickshell IPC, which is not vendored here, so every caller -- the
++# volume, brightness and microphone commands -- exited 127 at its last line.
++#
++# Plasma has a dedicated call, with its own bar, for each of the levels upstream's callers report;
++# anything else goes through showText. It decides how long the OSD stays up, so --duration is
++# accepted for the callers that pass it and has no effect.
++: "$duration"
++
++if [[ -z $message && -z $progress ]]; then
++  echo "oal-osd: nothing to show; pass --message, --progress or both" >&2
++  exit 1
++fi
++if [[ -n $progress && ! $progress =~ ^[0-9]+$ ]]; then
++  echo "oal-osd: --progress takes a whole number from 0 to 100, got '$progress'" >&2
++  exit 1
+ fi
+ 
+-payload=$(jq -cn \
+-  --arg icon "$icon" \
+-  --arg message "$message" \
+-  --arg value "$progress" \
+-  --arg progressText "$progress_text" \
+-  --arg max "$max" \
+-  --arg duration "$duration" \
+-  '{icon:$icon,message:$message,value:$value,progressText:$progressText,max:$max,duration:$duration}')
++qdbus=$(command -v qdbus6 || command -v qdbus) || {
++  echo "oal-osd: qdbus6 is not installed; it comes with qt6-tools" >&2
++  exit 1
++}
++
++osd() {
++  "$qdbus" org.kde.plasmashell /org/kde/osdService "org.kde.osdService.$1" "${@:2}" >/dev/null || {
++    echo "oal-osd: Plasma's OSD did not answer (is plasmashell running?)" >&2
++    exit 1
++  }
++}
++
++# Upstream's icon names are its own; showText wants a freedesktop one. A nerd-font glyph, which some
++# callers pass, is not an icon name at all and is dropped rather than drawn as a missing icon.
++case $icon in
++  volume-muted) theme_icon=audio-volume-muted ;;
++  volume-low | volume-medium | volume-high) theme_icon="audio-$icon" ;;
++  volume*) theme_icon=audio-volume-high ;;
++  microphone-muted) theme_icon=microphone-sensitivity-muted ;;
++  microphone*) theme_icon=audio-input-microphone ;;
++  brightness*) theme_icon=video-display-brightness ;;
++  keyboard*) theme_icon=input-keyboard ;;
++  *)
++    if [[ $icon =~ ^[a-z0-9][a-z0-9.-]*$ ]]; then theme_icon=$icon; else theme_icon=""; fi
++    ;;
++esac
++
++if [[ -n $progress && -z $message ]]; then
++  ((progress <= max)) || progress=$max
++  case $icon in
++    brightness*) osd brightnessChanged "$progress"; exit 0 ;;
++    keyboard*) osd keyboardBrightnessChanged "$progress"; exit 0 ;;
++    volume*) osd volumeChanged "$progress"; exit 0 ;;
++    microphone*) osd microphoneVolumeChanged "$progress"; exit 0 ;;
++  esac
++fi
+ 
+-oal-shell -q osd show "$payload"
++text=$message
++if [[ -n $progress ]]; then
++  text="${text:+$text }${progress}%"
++fi
++osd showText "$theme_icon" "$text"
+--- a/bin/oal-toggle-notification-silencing
++++ b/bin/oal-toggle-notification-silencing
+@@ -2,5 +2,39 @@
+ 
+ # oal:summary=Toggle notification do-not-disturb mode
+ 
+-state=$(oal-shell notifications toggleDnd 2>/dev/null || echo "")
+-oal-shell -q oal.indicators refresh
++set -euo pipefail
++
++# Plasma's Do Not Disturb: the same switch as the one in the notifications applet. This used to ask
++# the Quickshell IPC to flip its own flag, and that shell is not vendored here, so it exited 127.
++#
++# The applet keeps the state as a time in plasmanotifyrc, [DoNotDisturb] Until, and stores "until
++# turned off" as a year from now; the notification server reloads that file when it is told the file
++# changed, which is what --notify does. The freedesktop Inhibit call would not do: an inhibition
++# lasts only as long as the D-Bus connection that asked for it, and this command exits.
++for c in kreadconfig6 kwriteconfig6; do
++  command -v "$c" >/dev/null || {
++    echo "oal-toggle-notification-silencing: $c is not installed; it comes with kconfig" >&2
++    exit 1
++  }
++done
++
++key=(--file plasmanotifyrc --group DoNotDisturb --key Until)
++
++# KConfig writes a date as year,month,day,hour,minute,second[,msec], local time.
++in_future() {
++  local y mo d h mi s rest at
++  IFS=, read -r y mo d h mi s rest <<<"$1"
++  h=${h:-0} mi=${mi:-0} s=${s:-0}
++  [[ $y =~ ^[0-9]{4}$ && "$mo,$d,$h,$mi,$s" =~ ^[0-9]+(,[0-9]+){4}$ ]] || return 1
++  at=$(date -d "$(printf '%04d-%02d-%02d %02d:%02d:%02d' "$y" "$((10#$mo))" "$((10#$d))" \
++    "$((10#$h))" "$((10#$mi))" "$((10#$s))")" +%s 2>/dev/null) || return 1
++  ((at > $(date +%s)))
++}
++
++if in_future "$(kreadconfig6 "${key[@]}")"; then
++  kwriteconfig6 --notify "${key[@]}" --delete
++  echo "Do not disturb is off"
++else
++  kwriteconfig6 --notify "${key[@]}" "$(date -d '+1 year' '+%Y,%-m,%-d,%-H,%-M,%-S')"
++  echo "Do not disturb is on"
++fi
+--- a/bin/oal-reminder
++++ b/bin/oal-reminder
+@@ -34,12 +34,23 @@
+   done < <(systemctl --user list-timers --all --output=json "oal-reminder-*.timer" 2>/dev/null | jq -r '.[] | [.unit, .next] | @tsv')
+ }
+ 
+-refresh_indicator() {
+-  oal-shell -q oal.indicators refresh >/dev/null 2>&1 || true
+-}
+-
++# Upstream drove a reminders panel and a bar indicator through the Quickshell IPC, which is not
++# vendored here, so -i exited 127 and every reminder tried to refresh an indicator that does not
++# exist. The reminders themselves were always systemd timers and notifications, and still are.
++# Setting one interactively is two questions in the menu's own input dialog instead of a panel.
+ open_interactive() {
+-  oal-shell shell summon oal.reminders "{}"
++  local minutes message
++  minutes=$(oal-menu-input "Remind me in how many minutes?") || exit 0
++  [[ -n $minutes ]] || exit 0
++  if [[ ! $minutes =~ ^[0-9]+$ ]] || ((minutes == 0)); then
++    oal-notification-send -g 󰢌 "No reminder set" "'$minutes' is not a number of minutes"
++    exit 1
++  fi
++  message=$(oal-menu-input "What for? (optional)") || message=""
++  if [[ -n $message ]]; then
++    exec "${BASH_SOURCE[0]}" "$minutes" "$message"
++  fi
++  exec "${BASH_SOURCE[0]}" "$minutes"
+ }
+ 
+ show_reminders() {
+@@ -128,7 +139,6 @@
+   fi
+ 
+   rm -f "$reminder_dir"/oal-reminder-*.message 2>/dev/null || true
+-  refresh_indicator
+   oal-notification-send -g 󰢌 "All reminders have been cleared"
+ }
+ 
+@@ -195,7 +205,6 @@
+ fi
+ 
+ systemd-run --user --quiet --collect --on-active="${minutes}m" --unit="$unit" \
+-  bash -c 'oal-notification-send -g 󰢌 "Reminder" "$1"; rm -f "$2"; oal-shell -q oal.indicators refresh >/dev/null 2>&1 || true' bash "$message" "$message_file"
++  bash -c 'oal-notification-send -g 󰢌 "Reminder" "$1"; rm -f "$2"' bash "$message" "$message_file"
+ 
+-refresh_indicator
+ oal-notification-send -g 󰢌 "$confirmation_title" "$confirmation"
+--- a/bin/oal-system-lock
++++ b/bin/oal-system-lock
+@@ -7,7 +7,7 @@
+ 
+ # loginctl, not the compositor shell.
+ #
+-# This used to open with `oal-shell lock lock`, the Quickshell IPC, followed by `hyprctl
++# This used to open with a lock request over the Quickshell IPC, followed by `hyprctl
+ # switchxkblayout`. Neither is vendored here, so the first exited 127 and the second silently did
+ # nothing -- and since this file has no `set -e`, it went on to report success without ever locking
+ # anything. On Plasma the session lock is logind's to take, and KScreenLocker answers it.
+--- a/bin/oal-chromium-ytdlp-host
++++ b/bin/oal-chromium-ytdlp-host
+@@ -8,8 +8,8 @@
+ SCRIPT_PATH="${BASH_SOURCE[0]}"
+ 
+ # The browser launches us without Agentarchy's environment, so locate the repo from
+-# our own path when OAL_PATH isn't already set. Export it — oal-shell (used
+-# by oal-osd) needs it to find the running shell, and silently no-ops without it.
++# our own path when OAL_PATH isn't already set, and export it for the oal-* commands
++# this runs.
+ export OAL_PATH="${OAL_PATH:-$(cd -- "$(dirname -- "$SCRIPT_PATH")/.." && pwd)}"
+ 
+ # Make sure the Agentarchy bin and yt-dlp are reachable when launched by the browser.
+@@ -25,14 +25,11 @@
+   [[ $1 =~ ^https?:// ]]
+ }
+ 
+-# Drive the Quickshell OSD — a single overlay that updates in place (like the
++# Drive the on-screen display -- a single overlay that updates in place (like the
+ # volume/brightness bar), so download progress never stacks like notifications.
++# Plasma's OSD hides itself a moment after the last update, so there is nothing to close.
+ osd_progress() {
+-  oal-osd -i 󰇚 -p "$1" -d 8000 >/dev/null 2>&1 || true
+-}
+-
+-osd_close() {
+-  oal-shell -q osd close >/dev/null 2>&1 || true
++  oal-osd -i 󰇚 -m "Downloading" -p "$1" -d 8000 >/dev/null 2>&1 || true
+ }
+ 
+ download_url() {
+@@ -79,8 +76,6 @@
+     --print $'after_move:OAL_FILE\t%(title)s\t%(filepath)s' \
+     "$url" 2>&1)
+ 
+-  osd_close
+-
+   # after_move only prints on a successful download+move, so a captured path == success.
+   if [[ -n $filepath ]]; then
+     ((${#title} > 50)) && title="${title:0:50}…" # keep the toast compact

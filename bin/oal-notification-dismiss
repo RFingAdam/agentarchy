@@ -3,9 +3,45 @@
 # oal:summary=Dismiss a notification by summary substring. Used by the first-run notifications to dismiss them after clicking for action.
 # oal:args=<summary>
 
+set -euo pipefail
+
 if (($# == 0)); then
   echo "Usage: oal-notification-dismiss <summary>"
   exit 1
 fi
 
-oal-shell -q notifications dismiss "$1"
+# The freedesktop notification API closes a popup by its id, not by its text, and only the sender
+# learns the id. oal-notification-send records each one beside its headline in the runtime
+# directory, and this closes every recorded popup whose headline contains the argument. It used to
+# ask the Quickshell IPC to do the matching, and that shell is not vendored here, so it exited 127.
+#
+# A popup nobody recorded (sent by something other than oal-notification-send) cannot be found
+# this way, and asking to dismiss something that is not there is not an error.
+ledger="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/oal-notifications}"
+[[ -n $ledger && -s $ledger ]] || exit 0
+
+qdbus=$(command -v qdbus6 || command -v qdbus) || {
+  echo "oal-notification-dismiss: qdbus6 is not installed; it comes with qt6-tools" >&2
+  exit 1
+}
+
+(
+  flock 9
+  keep=()
+  while IFS=$'\t' read -r id summary; do
+    [[ $id =~ ^[0-9]+$ ]] || continue
+    if [[ $summary == *"$1"* ]]; then
+      # Already gone (expired, or clicked) answers with an error, which is the outcome asked for.
+      "$qdbus" org.freedesktop.Notifications /org/freedesktop/Notifications \
+        org.freedesktop.Notifications.CloseNotification "$id" >/dev/null 2>&1 || true
+    else
+      keep+=("$id"$'\t'"$summary")
+    fi
+  done <"$ledger"
+  if ((${#keep[@]})); then
+    printf '%s\n' "${keep[@]}" >"$ledger.tmp"
+  else
+    : >"$ledger.tmp"
+  fi
+  mv -f "$ledger.tmp" "$ledger"
+) 9>>"$ledger.lock"
