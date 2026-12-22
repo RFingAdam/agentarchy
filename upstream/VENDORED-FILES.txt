@@ -66,8 +66,6 @@ bin/oal-brightness-keyboard
 bin/oal-brightness-keyboard-mute
 bin/oal-capture-screenrecording-with-webcam
 bin/oal-capture-webcam-list
-bin/oal-channel-current
-bin/oal-channel-set
 bin/oal-chromium-copy-url-host
 bin/oal-chromium-ytdlp-host
 bin/oal-clipboard-paste-file
@@ -195,7 +193,6 @@ bin/oal-refresh-applications
 bin/oal-refresh-chromium
 bin/oal-refresh-herdr
 bin/oal-refresh-limine
-bin/oal-refresh-pacman
 bin/oal-refresh-plymouth
 bin/oal-refresh-sddm
 bin/oal-refresh-shell
@@ -328,7 +325,6 @@ bin/oal-update-user-notify
 bin/oal-upload-log
 bin/oal-version
 bin/oal-version-branch
-bin/oal-version-channel
 bin/oal-version-pkgs
 bin/oal-voxtype-status
 bin/oal-weather-icon
@@ -356,7 +352,6 @@ config/oal/hooks/battery-low.d/play-warning-sound.sample
 config/oal/hooks/font-set.d/show-font-notification.sample
 config/oal/hooks/post-boot.d/weather.sample
 config/oal/hooks/post-update.d/show-update-notification.sample
-config/oal/hooks/pre-refresh-pacman.d/add-custom-repo.sample
 config/oal/hooks/theme-set.d/show-theme-notification.sample
 config/oal/themed/alacritty.toml.tpl.sample
 config/obsidian/user-flags.conf

@@ -1,0 +1,19 @@
+--- a/bin/oal
++++ b/bin/oal
+@@ -35,7 +35,6 @@
+ GROUP_DESCRIPTIONS[branding]="About and screensaver branding"
+ GROUP_DESCRIPTIONS[brightness]="Display and keyboard brightness"
+ GROUP_DESCRIPTIONS[capture]="Screenshots and screen recording"
+-GROUP_DESCRIPTIONS[channel]="Agentarchy release channel management"
+ GROUP_DESCRIPTIONS[clipboard]="Clipboard helpers"
+ GROUP_DESCRIPTIONS[cmd]="Command and shortcut helpers"
+ GROUP_DESCRIPTIONS[config]="System configuration helpers"
+@@ -86,7 +85,7 @@
+ GROUP_DESCRIPTIONS[transcode]="Image and video transcoding"
+ GROUP_DESCRIPTIONS[tui]="Terminal UI launchers"
+ GROUP_DESCRIPTIONS[update]="Agentarchy and system updates"
+-GROUP_DESCRIPTIONS[version]="Version and channel information"
++GROUP_DESCRIPTIONS[version]="Version information"
+ GROUP_DESCRIPTIONS[voxtype]="Voxtype dictation"
+ GROUP_DESCRIPTIONS[weather]="Weather status"
+ GROUP_DESCRIPTIONS[webapp]="Web app launchers"

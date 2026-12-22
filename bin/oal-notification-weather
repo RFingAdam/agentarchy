@@ -1,5 +1,15 @@
 #!/bin/bash
 
-# oal:summary=Toggle the current weather panel
+# oal:summary=Show the current weather in a notification
 
-oal-shell shell toggle oal.weather
+set -euo pipefail
+
+# Upstream toggled a weather panel in the Quickshell desktop, which is not vendored here, so this
+# exited 127. Plasma's own weather widget is the panel; what this command can still do on its own is
+# answer the question, with the same oal-weather-status line the post-boot sample hook sends.
+if weather=$(oal-weather-status 2>/dev/null) && [[ -n $weather ]]; then
+  oal-notification-send -g 󰖐 "Weather" "$weather"
+else
+  oal-notification-send -g 󰖐 "Weather unavailable" \
+    "Set a location with oal-weather-location --set <place>, and check the network."
+fi

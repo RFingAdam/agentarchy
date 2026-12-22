@@ -125,3 +125,18 @@ exclude install/omarchy-base.packages
 exclude install/omarchy-other.packages
 exclude default/pacman/**
 exclude install/post-install/pacman.sh
+# The package channel commands (#47). They switch between upstream's stable/rc/edge package
+# repositories by copying default/pacman/<channel> files over /etc/pacman.conf and the mirrorlist,
+# and those files are excluded on the line above because the repositories they name do not exist:
+# there is no Agentarchy package repository. oal-refresh-pacman died at its first cp,
+# oal-channel-set called it, oal-channel-current and oal-version-channel grepped pacman.conf for
+# hosts that are not there. The package is built from a checkout and updated by re-running the
+# bootstrap, so there is no channel to switch. If Agentarchy grows a repository, these come back
+# with default/pacman/* pointing at it.
+exclude bin/omarchy-channel-set
+exclude bin/omarchy-channel-current
+exclude bin/omarchy-version-channel
+exclude bin/omarchy-refresh-pacman
+# The sample hook oal-refresh-pacman ran, delivered to ~/.config through /etc/skel. Nothing fires it
+# without that command, and a hook directory that is never run reads as one that is.
+exclude config/omarchy/hooks/pre-refresh-pacman.d/**

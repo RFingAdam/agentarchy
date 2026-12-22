@@ -117,8 +117,26 @@ fi
 set -- "$headline"
 [[ -n $description ]] && set -- "$@" "$description"
 
+# Every notification is recorded as "<id><TAB><headline>" in the runtime directory. That is what
+# lets oal-notification-dismiss close one by its summary: the freedesktop API closes by id, and only
+# the sender ever learns the id. Kept to the last hundred, since an id is useless once its popup is
+# gone, and skipped without a runtime directory rather than written somewhere shared.
+export OAL_NOTIFY_LEDGER="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/oal-notifications}"
+record_id() {
+  local id="$1" summary="${2//$'\n'/ }"
+  summary="${summary//$'\t'/ }"
+  [[ -n $OAL_NOTIFY_LEDGER && $id =~ ^[0-9]+$ ]] || return 0
+  (
+    flock 9
+    { tail -n 99 "$OAL_NOTIFY_LEDGER" 2>/dev/null || true; printf '%s\t%s\n' "$id" "$summary"; } \
+      >"$OAL_NOTIFY_LEDGER.tmp" && mv -f "$OAL_NOTIFY_LEDGER.tmp" "$OAL_NOTIFY_LEDGER"
+  ) 9>>"$OAL_NOTIFY_LEDGER.lock" || true
+}
+export -f record_id
+
 if [[ -z $exec_command ]]; then
-  notify-send "${args[@]}" "$@"
+  id=$(notify-send --print-id "${args[@]}" "$@")
+  record_id "$id" "$headline"
   exit 0
 fi
 
@@ -134,14 +152,24 @@ fi
 #
 # --action=default is the specification's name for "the body was clicked", so it draws no extra
 # button; notify-send --wait prints the invoked key and exits when the popup is answered or expires.
+# With --print-id it prints the id first, which is recorded the moment it arrives (stdbuf, because a
+# pipe would otherwise hold it back until the popup is answered) so that the popup can be dismissed
+# while it is still waiting.
 if command -v setsid >/dev/null; then
   launch=(setsid --fork)
 else
   launch=()
 fi
+linebuf=""
+command -v stdbuf >/dev/null && linebuf="stdbuf -oL"
 
-OAL_NOTIFY_EXEC="$exec_command" "${launch[@]}" bash -c '
-  key="$(notify-send --wait --action=default=Open "$@")" || exit 0
+OAL_NOTIFY_EXEC="$exec_command" OAL_NOTIFY_HEADLINE="$headline" OAL_NOTIFY_LINEBUF="$linebuf" \
+  "${launch[@]}" bash -c '
+  {
+    IFS= read -r id || exit 0
+    record_id "$id" "$OAL_NOTIFY_HEADLINE"
+    IFS= read -r key || exit 0
+  } < <($OAL_NOTIFY_LINEBUF notify-send --print-id --wait --action=default=Open "$@")
   [[ $key == default ]] || exit 0
   exec bash -c "$OAL_NOTIFY_EXEC"
 #

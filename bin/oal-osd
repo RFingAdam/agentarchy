@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# oal:summary=Show the Agentarchy Quickshell on-screen display
+# oal:summary=Show the Plasma on-screen display
 # oal:args=[-i|--icon <icon>] [-m|--message <text>] [-p|--progress <0-100>] [-d|--duration <ms>]
 # oal:examples=oal osd -i brightness -p 50 | oal osd -m "Hello"
 
@@ -9,7 +9,6 @@ set -euo pipefail
 icon=""
 message=""
 progress=""
-progress_text=""
 max="100"
 duration=""
 
@@ -24,17 +23,63 @@ while (($#)); do
   esac
 done
 
-if [[ -n $progress ]]; then
-  progress_text="${progress}%"
+# Plasma's own OSD, the one its volume and brightness keys draw, over org.kde.osdService. It used to
+# send a JSON payload to the Quickshell IPC, which is not vendored here, so every caller -- the
+# volume, brightness and microphone commands -- exited 127 at its last line.
+#
+# Plasma has a dedicated call, with its own bar, for each of the levels upstream's callers report;
+# anything else goes through showText. It decides how long the OSD stays up, so --duration is
+# accepted for the callers that pass it and has no effect.
+: "$duration"
+
+if [[ -z $message && -z $progress ]]; then
+  echo "oal-osd: nothing to show; pass --message, --progress or both" >&2
+  exit 1
+fi
+if [[ -n $progress && ! $progress =~ ^[0-9]+$ ]]; then
+  echo "oal-osd: --progress takes a whole number from 0 to 100, got '$progress'" >&2
+  exit 1
 fi
 
-payload=$(jq -cn \
-  --arg icon "$icon" \
-  --arg message "$message" \
-  --arg value "$progress" \
-  --arg progressText "$progress_text" \
-  --arg max "$max" \
-  --arg duration "$duration" \
-  '{icon:$icon,message:$message,value:$value,progressText:$progressText,max:$max,duration:$duration}')
+qdbus=$(command -v qdbus6 || command -v qdbus) || {
+  echo "oal-osd: qdbus6 is not installed; it comes with qt6-tools" >&2
+  exit 1
+}
 
-oal-shell -q osd show "$payload"
+osd() {
+  "$qdbus" org.kde.plasmashell /org/kde/osdService "org.kde.osdService.$1" "${@:2}" >/dev/null || {
+    echo "oal-osd: Plasma's OSD did not answer (is plasmashell running?)" >&2
+    exit 1
+  }
+}
+
+# Upstream's icon names are its own; showText wants a freedesktop one. A nerd-font glyph, which some
+# callers pass, is not an icon name at all and is dropped rather than drawn as a missing icon.
+case $icon in
+  volume-muted) theme_icon=audio-volume-muted ;;
+  volume-low | volume-medium | volume-high) theme_icon="audio-$icon" ;;
+  volume*) theme_icon=audio-volume-high ;;
+  microphone-muted) theme_icon=microphone-sensitivity-muted ;;
+  microphone*) theme_icon=audio-input-microphone ;;
+  brightness*) theme_icon=video-display-brightness ;;
+  keyboard*) theme_icon=input-keyboard ;;
+  *)
+    if [[ $icon =~ ^[a-z0-9][a-z0-9.-]*$ ]]; then theme_icon=$icon; else theme_icon=""; fi
+    ;;
+esac
+
+if [[ -n $progress && -z $message ]]; then
+  ((progress <= max)) || progress=$max
+  case $icon in
+    brightness*) osd brightnessChanged "$progress"; exit 0 ;;
+    keyboard*) osd keyboardBrightnessChanged "$progress"; exit 0 ;;
+    volume*) osd volumeChanged "$progress"; exit 0 ;;
+    microphone*) osd microphoneVolumeChanged "$progress"; exit 0 ;;
+  esac
+fi
+
+text=$message
+if [[ -n $progress ]]; then
+  text="${text:+$text }${progress}%"
+fi
+osd showText "$theme_icon" "$text"

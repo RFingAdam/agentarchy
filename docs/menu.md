@@ -67,26 +67,36 @@ Every command that referenced `oal-shell`, and what happened to it.
 | `oal-menu-emoji` | Opens `plasma-emojier`, Plasma's own emoji selector: a picker needs emoji data to offer, and Plasma ships one with it. |
 | `oal-menu-input` | A free-text answer is not something a picker returns, so it uses the picker's backends directly: `kdialog --inputbox`, or `fuzzel --prompt-only` with `OAL_MENU_BACKEND=fuzzel`. |
 
-### Needs a different subsystem, not a picker (6)
+### Ported to Plasma's notification server and OSD (6)
 
-`oal-notification-dismiss`, `oal-notification-wait`, `oal-notification-weather`, `oal-osd`,
-`oal-toggle-notification-silencing`, `oal-reminder`.
+Notifications and the on-screen display, not menus, so they went to the services Plasma already
+runs rather than to the picker (#48). `test/unit/shipped-commands.bats` covers each with the D-Bus
+and KConfig tools shimmed.
 
-These are notifications and on-screen display, not menus. Plasma has both, through
-`org.freedesktop.Notifications` and its own OSD, and `oal-notification-send` already works. Porting
-them means routing to KDE's notification service, a separate piece of work with its own decisions
-about persistence and Do Not Disturb, and no dependency on the menu.
+| Command | |
+|---|---|
+| `oal-notification-wait` | Waits for `org.freedesktop.Notifications` to have an owner, and only that. It also required a ping over the shell's IPC, which could never answer, so it burned its whole timeout on every call -- including the one `oal-crash-watch` makes before announcing a crash. |
+| `oal-notification-dismiss` | The freedesktop API closes a popup by id, and only the sender learns the id, so `oal-notification-send` now records each one beside its headline in `$XDG_RUNTIME_DIR/oal-notifications` (the last hundred; a clickable one is recorded while it is still waiting for the click). Dismiss closes every recorded popup whose headline contains the argument, with `CloseNotification`. That is what lets `oal-migrate` take down the critical "Pending migrations" popup once the migrations have run another way. |
+| `oal-osd` | Plasma's own OSD, `org.kde.osdService` over `qdbus6`: `brightnessChanged`, `keyboardBrightnessChanged`, `volumeChanged` and `microphoneVolumeChanged` for a level, which draw Plasma's bar, and `showText` for anything else. Upstream's icon names are mapped to freedesktop ones; a nerd-font glyph is dropped. Plasma decides how long the OSD stays up, so `--duration` is accepted and ignored. |
+| `oal-toggle-notification-silencing` | Plasma's Do Not Disturb, the switch the notifications applet shows: `[DoNotDisturb] Until` in `plasmanotifyrc`, set a year out the way the applet stores "until turned off", written with `kwriteconfig6 --notify` so the server rereads it. Not the freedesktop `Inhibit` call, which lasts only as long as the caller's D-Bus connection. |
+| `oal-reminder` | The reminders were always systemd timers and notifications. What called the shell was the bar indicator refresh, which is gone, and `-i`, which opened a panel and now asks two questions with `oal-menu-input`: how many minutes, and what for. |
+| `oal-notification-weather` | Toggled a weather panel. Plasma's weather widget is the panel; the command now answers the question in a notification, from `oal-weather-status`. |
+
+`oal-chromium-ytdlp-host` drove the old OSD and closed it over the IPC when a download ended.
+Plasma's OSD hides itself, so the close is gone and the progress goes through `oal-osd`.
 
 ### Answered by Plasma directly (2)
 
 `oal-apply-lock`, `oal-system-lock`. The session lock is `loginctl lock-session` and the greeter is
-already ours. The menu's **System → lock** entry does this today; the two vendored commands are
-redundant rather than broken and are candidates to drop at the next vendoring review.
+already ours. The menu's **System → lock** entry does this today; `oal-system-lock` already locks
+through logind, and `oal-apply-lock` writes PAM files for a lock screen that is not here and asks
+the shell's IPC whether it worked. It is redundant rather than broken and a candidate to drop at the
+next vendoring review.
 
-### Still open (6)
+### Still open (5)
 
 `oal-shell-config`, `oal-update-status`, `oal-theme-bg-set`, `oal-theme-set`,
-`oal-chromium-ytdlp-host`, `oal-audio-source-switch`.
+`oal-audio-source-switch`.
 
 `oal-theme-set`'s use is already documented in `docs/theme-hooks.md` as inert: the calls fail fast
 and the wallpaper is applied by `oal-theme-set-kde` instead. The rest are individually small and none

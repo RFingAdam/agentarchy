@@ -128,7 +128,7 @@ every source.
 
 ## What came from Omarchy, and why you cannot see it
 
-653 files and 344 `oal-*` commands: the theme engine (35), application installers (25), hardware
+648 files and 340 `oal-*` commands: the theme engine (35), application installers (25), hardware
 helpers (24), update and removal tooling (40), the system menu (10), plus audio, Plymouth,
 notification and package wrappers.
 
@@ -137,7 +137,7 @@ Everything **visible** in Omarchy is Hyprland and Quickshell -- the bar, the lau
 management, the on-screen menus. All of it was deliberately left behind (121 excluded scripts,
 `shell/**`, `config/hypr/**`), because none of it applies to Plasma. What was kept is the layer
 underneath the shell, and most of it has no route to the screen until the menu and layout land.
-81 commands still need porting; `upstream/NEEDS-PORT.txt` lists them.
+80 commands still need porting; `upstream/NEEDS-PORT.txt` lists them.
 
 So: the theme engine is real and working. The rest is inherited machinery waiting for a front end.
 
@@ -279,7 +279,7 @@ independent project, not affiliated with or endorsed by Basecamp or DHH. See `NO
 | `bin/` | `oal-*` commands (vendored + native) |
 | `install/` | system/user install steps run by `oal-apply-system` / `oal-provision-user` |
 | `default/`, `config/` | system-wide and per-user defaults |
-| `etc/` | files installed under `/etc` (systemd, sddm, plymouth, sudoers.d, ...) |
+| `etc/` | system configuration; `PKGBUILD` installs each file by name or excludes it with the reason |
 | `agents/` | agent skills shipped with the distro |
 | `applications/` | `.desktop` launchers and their icons |
 | `themes/` | colour themes (`colors.toml` + assets) |
